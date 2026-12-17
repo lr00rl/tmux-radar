@@ -589,7 +589,9 @@ aimed at a foreign tmux server (Claude teammate swarms run under
    is a baseline: it starts no streak, heals nothing, and cannot be the
    `working` half of a transition. The title radar gives a marked pane, and
    the agent title it puts back when the mark goes, are not activity either:
-   while the mark title shows, the activity hash reads the title it replaced.
+   while the mark title shows, the scan carries the previous title hash, and
+   titles are compared on their first 150 bytes, which a mark always keeps
+   when it saves the title it replaces (at most 200 characters).
    Without both rules every look at an idle hookless pane re-armed a
    "finished" two scans later, and a lost baseline announced every hookless
    agent at once.
@@ -606,9 +608,12 @@ aimed at a foreign tmux server (Claude teammate swarms run under
    (pid + argv identity) but is re-homed to paneless `-`, so no surface ever
    targets a pane this server cannot switch to. The same validation applies
    to `$TMUX_PANE` arriving from a foreign server at hook time. A paneless
-   row whose pid is the very agent the scan found in a pane here is joined
-   back to that pane, and that pane counts as owned by the row's session in
-   the same scan; a process that merely shares the pane tty does not qualify.
+   row whose pid is the very agent the scan found in a pane here (a process
+   of the row's kind, on that pane's own tty, chosen as the pane's agent) is
+   joined back to that pane, and that pane counts as owned by the row's
+   session in the same scan. Another process on the same tty, or an ancestry
+   match, does not qualify; when two agents sit on one tty the older process
+   is the pane's agent.
 5. The scanner does not fabricate events, but an observed transition is one:
    an off-screen pane with no unread mark that flips into `blocked`, or from
    `working` into `stalled`, gets exactly one synthesized mark keyed by its
@@ -781,15 +786,18 @@ Required end-to-end checks:
     command holds up no hook and shows nothing on the client.
 27. Bash syntax, ShellCheck, all repository shell suites, and
     `git diff --check` pass before delivery.
-28. State belongs to one tmux server: the default socket keeps
-    `~/.local/state/tmux/`, any other socket gets `servers/<socket path>/`
-    under it, and an explicit `TMUX_RADAR_STATE_DIR` wins. A tick, a mark, or
-    a focus record on another server leaves the default server's marks and
-    registry, panes included, byte for byte unchanged.
+28. State belongs to one tmux server: the default socket (`default` in tmux's
+    own `tmux-<uid>` directory) keeps `~/.local/state/tmux/`, any other
+    socket gets `servers/<percent-encoded socket path>/` under it, and an
+    explicit `TMUX_RADAR_STATE_DIR` wins. A tick, a mark, or a focus record
+    on another server leaves the default server's marks, registry (panes
+    included), and focus history byte for byte unchanged.
 29. A pane's first sample starts no streak and synthesizes nothing; a mark set
-    and cleared on an idle hookless pane reads as no activity, so the pane is
-    not announced again; a paneless row whose pid is a pane's agent gets that
-    pane back, and its pane is then left to its hooks.
+    and cleared on an idle hookless pane reads as no activity, even when the
+    agent title it puts back is cut to 200 characters, so the pane is not
+    announced again; a paneless row whose pid is a pane's agent gets that
+    pane back and its pane is then left to its hooks, while a row of another
+    kind on the same pid is not joined.
 
 ## Open questions
 

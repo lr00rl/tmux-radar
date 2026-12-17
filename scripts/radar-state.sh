@@ -12,8 +12,11 @@
 # server then read every agent as working and announced each as finished.
 #
 # So the default socket keeps the base directory, and any other socket gets a
-# directory of its own under servers/, named after its path. The server is the
-# one plain `tmux` reaches: $TMUX when set, the default socket otherwise. An
+# directory of its own under servers/, named after its percent-encoded path.
+# The server is the one plain `tmux` reaches: $TMUX when set, the default
+# socket otherwise. Background sessions outside tmux therefore report to the
+# default server, and a user whose main server runs on another socket does
+# not see them there. An
 # explicit TMUX_RADAR_STATE_DIR is used as given: tests set it, and the delayed
 # ticks radar schedules carry the directory of the server that scheduled them.
 # yagni: servers/<socket> directories are never removed; each is a few small
@@ -24,9 +27,13 @@ else
   STATE_DIR="$HOME/.local/state/tmux"
   _radar_sock="${TMUX:-}"
   _radar_sock="${_radar_sock%%,*}"
-  case "${_radar_sock##*/}" in
-    ''|default) ;;
-    *) STATE_DIR="$STATE_DIR/servers/${_radar_sock//[^A-Za-z0-9._-]/_}" ;;
-  esac
-  unset _radar_sock
+  _radar_dir="${_radar_sock%/*}"
+  # the default server is the `default` socket in tmux's own tmux-<uid>
+  # directory; `-S /elsewhere/default` is another server
+  if [ -n "$_radar_sock" ] && ! { [ "${_radar_sock##*/}" = default ] && [ "${_radar_dir##*/}" = "tmux-${UID:-$(id -u)}" ]; }; then
+    # percent-encode % and / so every socket path names a distinct directory
+    _radar_sock="${_radar_sock//[%]/%25}"
+    STATE_DIR="$STATE_DIR/servers/${_radar_sock//\//%2F}"
+  fi
+  unset _radar_sock _radar_dir
 fi

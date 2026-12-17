@@ -57,7 +57,8 @@
 # lives on a foreign tmux server keep liveness but are re-homed to paneless,
 # and a paneless row whose pid is the agent of a pane here is rejoined with it.
 # The title a mark gives its pane is not agent activity: while it shows, the
-# activity hash reads the title the mark replaced.
+# scan carries the previous title hash, and titles are compared on their first
+# 150 bytes, which a mark always keeps when it saves the title it replaces.
 # The scanner never invents events, but an OBSERVED transition is one: for a
 # pane with no unread mark whose window is off-screen, a flip into `blocked`,
 # or from `working` into `stalled`, synthesizes exactly one mark (keyed by the
@@ -80,7 +81,11 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 # The state rule is sourced without a subshell: the tool-result fast path
 # below runs after every tool call and must stay cheap.
 # shellcheck source=radar-state.sh
-case "${BASH_SOURCE[0]}" in */*) . "${BASH_SOURCE[0]%/*}/radar-state.sh" ;; *) . ./radar-state.sh ;; esac
+case "${BASH_SOURCE[0]}" in
+  */*) . "${BASH_SOURCE[0]%/*}/radar-state.sh" ;;
+  *) _radar_self="$(command -v -- "${BASH_SOURCE[0]}" 2>/dev/null || true)"
+     case "$_radar_self" in */*) . "${_radar_self%/*}/radar-state.sh" ;; *) . ./radar-state.sh ;; esac ;;
+esac
 STATE_FILE="${TMUX_RADAR_NEEDINPUT_FILE:-${TMUX_SWITCHER_NEEDINPUT_FILE:-$STATE_DIR/need-input}}"
 
 # A tool-result hook runs after every tool call of every session, so it leaves
@@ -1311,9 +1316,8 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
     mode == 6 && NF >= 3 { oldstate[$1] = $3; next }
     mode == 4 && NF >= 5 {
       markseen[$1] = 1
-      # a marked pane is titled with the glyph and label of its mark, and
-      # field 6 keeps the agent title that replaced, put back when the mark goes
-      mlabel[$1] = clean($5); msaved[$1] = (NF >= 6 ? clean($6) : "")
+      # a marked pane is titled with the glyph and label of its mark
+      mlabel[$1] = clean($5)
       # only agent-sourced marks are eligible for activity-based healing; a
       # mark written through the public API by a user script is their contract
       if (($3 in want) || $3 == "ai") {
@@ -1346,7 +1350,7 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
         # parent-chain match, and the binary whose basename IS the kind beats
         # a launcher/helper that merely carries it as a path component.
         score = (atty[pid] != "" && (atty[pid] in bytty) && bytty[atty[pid]] == pane ? 2 : 0) + (tolower(aproc[pid]) == akind[pid] ? 1 : 0)
-        if (!(pane in bestscore) || score > bestscore[pane]) {
+        if (!(pane in bestscore) || score > bestscore[pane] || (score == bestscore[pane] && pid + 0 < bestpid[pane] + 0)) {
           bestscore[pane] = score; bestpid[pane] = pid
         }
       }
@@ -1355,12 +1359,15 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
       # scans this state (before state was kept per server), and an idle
       # session sends no event that would rejoin them; until then the pane
       # sits on the screen-change floor and its idle agent reads as finished.
-      # Only the pane agent itself proves it: a process that merely shares the
-      # pane tty, or an ancestry match, does not.
-      for (pane in bestpid) agentpane[bestpid[pane]] = pane
+      # Only the pane agent itself proves it: an agent process of the row kind,
+      # on the pane tty itself, chosen as the agent of that pane. Another
+      # process on the same tty, or an ancestry match, does not.
       for (i = 1; i <= nl; i++) {
-        if (!(lpid[i] in agentpane)) continue
-        po = agentpane[lpid[i]]
+        rp = lpid[i] ""
+        if (!(rp in akind) || akind[rp] != lkind[i]) continue
+        if (atty[rp] == "" || !(atty[rp] in bytty)) continue
+        po = bytty[atty[rp]]
+        if (!(po in bestpid) || bestpid[po] "" != rp) continue
         print "REHOME\t" lkey[i] "\t" po
         anyclaim[po] = 1
         if (lkey[i] !~ /^p:/) {
@@ -1394,11 +1401,13 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
         claimed = (pane in hookown) ? 2 : (((pane in anyclaim) || (pid in regpid_seen)) ? 1 : 0)
         # empty fields collapse under IFS=tab reads; "-" marks "no value"
         t = ptitle[pane]; if (t == "") t = "-"
-        # The activity hash reads the agent title. While the pane shows the
-        # title of its mark, that is the title the mark replaced, so setting
-        # or clearing a mark never looks like the agent doing something.
-        ht = t
-        if ((pane in mlabel) && ptitle[pane] == mlabel[pane] && msaved[pane] != "") ht = msaved[pane]
+        # The activity hash reads the first 150 bytes of the title: a mark
+        # saves at most 200 characters of the title it replaces, so the title
+        # put back when the mark goes always matches there. While the pane
+        # shows the title of its mark (mt), the scan carries the previous hash:
+        # setting or clearing a mark never looks like the agent doing something.
+        ht = substr(t, 1, 150)
+        mt = ((pane in mlabel) && ptitle[pane] == mlabel[pane]) ? 1 : 0
         prev = (pane in oldstate ? oldstate[pane] : "-")
         mk = (pane in markkey) ? markkey[pane] : "-"
         me = (pane in markepoch) ? markepoch[pane] : 0
@@ -1406,12 +1415,12 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
               (pane in pth ? pth[pane] : "-") "\t" (pane in psh ? psh[pane] : "-") "\t" (pane in pstreak ? pstreak[pane] : 0) "\t" \
               (pane in phstreak ? phstreak[pane] : 0) "\t" (pane in phepoch ? phepoch[pane] : 0) "\t" \
               claimed "\t" prev "\t" ponscreen[pane] "\t" ((pane in markseen) ? 1 : 0) "\t" mk "\t" me "\t" \
-              ((pane in ownkey) ? ownkey[pane] : "-") "\t" ((pane in ownkind) ? ownkind[pane] : "-") "\t" (ateam[pid] + 0) "\t" (pane in phkey ? phkey[pane] : "-") "\t" ht
+              ((pane in ownkey) ? ownkey[pane] : "-") "\t" ((pane in ownkind) ? ownkind[pane] : "-") "\t" (ateam[pid] + 0) "\t" (pane in phkey ? phkey[pane] : "-") "\t" ht "\t" mt
       }
       for (p in waitkey)   print "DOWN\t" p "\t" waitkey[p]
     }')"
 
-  local pane kind apid aproc path title pth psh pstreak phstreak phepoch claimed prev onscreen hasmark mkey mepoch okey okind team phkey htitle
+  local pane kind apid aproc path title pth psh pstreak phstreak phepoch claimed prev onscreen hasmark mkey mepoch okey okind team phkey htitle mtitle
   local live_rows="" sample_rows="" adopt_rows="" heal_keys="" down_keys="" rehome_spec="" rehome_drop="" working2="" synth_rows=""
   local th sh screen state observed streak hstreak tag key kn skey synth s_pane s_kind s_label s_key
   while IFS=$'\t' read -r tag pane rest; do
@@ -1421,12 +1430,16 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
       A) ;;
       *) continue ;;                                                    # DOWN resolved below
     esac
-    IFS=$'\t' read -r kind apid aproc path title pth psh pstreak phstreak phepoch claimed prev onscreen hasmark mkey mepoch okey okind team phkey htitle <<< "$rest"
+    IFS=$'\t' read -r kind apid aproc path title pth psh pstreak phstreak phepoch claimed prev onscreen hasmark mkey mepoch okey okind team phkey htitle mtitle <<< "$rest"
     [ "$title" = "-" ] && title=""
     [ "$pth" = "-" ] && pth=""
     [ "$psh" = "-" ] && psh=""
     [ "$htitle" = "-" ] && htitle=""
-    th="$(printf '%s' "$htitle" | cksum)"; th="${th%% *}"
+    if [ "$mtitle" = 1 ] && [ -n "$pth" ]; then
+      th="$pth"
+    else
+      th="$(printf '%s' "$htitle" | cksum)"; th="${th%% *}"
+    fi
     # One capture per agent pane per scan: cheap at scan cadence, and the
     # working/stalled verdict stays exact even across title-only changes.
     screen="$(tmux capture-pane -p -t "$pane" 2>/dev/null || true)"

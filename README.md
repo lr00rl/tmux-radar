@@ -59,9 +59,10 @@ long-running agents.
   them, so a resize or a banner on an idle agent never reads as a finished
   turn. Only a change seen between two scans counts: a pane's first sample,
   and the title radar itself gives a marked pane or puts back when the mark
-  goes, are not activity, so looking at an idle agent never announces it as
-  finished again. A paneless registry row whose process is the agent of a
-  pane here is joined back to that pane.
+  goes, are not activity (titles are compared on their first 150 bytes,
+  which a mark always keeps), so looking at an idle agent never announces it
+  as finished again. A paneless registry row whose process is the agent of a
+  pane here, on that pane's own tty, is joined back to that pane.
 - **Events read for what they say.** A Claude hook carries more than a
   message. A permission prompt and a question become ACTION; the reminder
   Claude sends after a minute of idling changes nothing; a turn that stops
@@ -511,11 +512,12 @@ two live scans.
   control characters in command output, which would render a raw ESC as a
   literal `\033[1;32m`.
 - State lives in `~/.local/state/tmux/` for the tmux server on the default
-  socket, and in `~/.local/state/tmux/servers/<socket path>/` for any other
-  server (`tmux -L name`, `-S path`): pane ids only mean something on the
-  server that issued them, so a throwaway server that loads the same
-  `tmux.conf` never reads or rewrites yours. `TMUX_RADAR_STATE_DIR`, when set,
-  is used as given. Files:
+  socket, and in `~/.local/state/tmux/servers/<percent-encoded socket path>/`
+  for any other server (`tmux -L name`, `-S path`): pane ids only mean
+  something on the server that issued them, so a throwaway server that loads
+  the same `tmux.conf` never reads or rewrites yours. Agents running outside
+  tmux (background sessions) report to the default server.
+  `TMUX_RADAR_STATE_DIR`, when set, is used as given. Files:
   - `window-mru` — window ids, most recent last (drives Recent ordering).
   - `pane-mru` — pane ids, most recent last (drives the cross-session
     `prefix + Tab` toggle).

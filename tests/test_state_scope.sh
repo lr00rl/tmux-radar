@@ -38,7 +38,11 @@ chk "outside tmux the state is the base directory" \
 chk "the default socket keeps the base directory" \
   "[ \"\$(dir_for /private/tmp/tmux-501/default,123,0)\" = '$BASE' ]"
 chk "any other socket gets a directory named after its path" \
-  "[ \"\$(dir_for /private/tmp/tmux-501/teamsdemo,123,0)\" = '$BASE/servers/_private_tmp_tmux-501_teamsdemo' ]"
+  "[ \"\$(dir_for /private/tmp/tmux-501/teamsdemo,123,0)\" = '$BASE/servers/%2Fprivate%2Ftmp%2Ftmux-501%2Fteamsdemo' ]"
+chk "a socket named default outside tmux's own directory is another server" \
+  "[ \"\$(dir_for /tmp/elsewhere/default,123,0)\" = '$BASE/servers/%2Ftmp%2Felsewhere%2Fdefault' ]"
+chk "socket paths that differ only in / and _ get different directories" \
+  "[ \"\$(dir_for /tmp/a_b,1,0)\" != \"\$(dir_for /tmp/a/b,1,0)\" ]"
 chk "an explicit TMUX_RADAR_STATE_DIR is used as given" \
   "[ \"\$(dir_for /private/tmp/tmux-501/teamsdemo,123,0 /given)\" = /given ]"
 
@@ -63,9 +67,11 @@ sleep 0.5
 TMUX="$DEF" "$N" agent-register claude s:main1 "$APID" "$APANE" /tmp/proj
 TMUX="$DEF" "$N" mark "$APANE" claude "Claude finished — your turn" s:main1
 TMUX="$DEF" "$N" tick
+TMUX="$DEF" "$MRU" "$APANE"
 chk "the default server writes the base directory" \
   "awk -F'\t' -v p='$APANE' '\$1==p && \$4==\"s:main1\"' '$BASE/need-input' | grep -q ."
 cp "$BASE/need-input" "$T/marks.before"; cp "$BASE/agent-registry" "$T/reg.before"
+cp "$BASE/window-mru" "$T/wmru.before"; cp "$BASE/pane-mru" "$T/pmru.before"
 
 rm -f "$BASE/.ai-live-at"
 TMUX="$TMP_SRV" "$N" tick                       # what loading the plugin there runs
@@ -78,7 +84,9 @@ chk "and its registry, panes included" \
 chk "that server records its own marks in its own directory" \
   "awk -F'\t' '\$4==\"s:other1\"' \"$BASE\"/servers/*/need-input | grep -q ."
 chk "and its own focus history" \
-  "ls \"$BASE\"/servers/*/pane-mru >/dev/null 2>&1 && [ ! -e '$BASE/pane-mru' ]"
+  "ls \"$BASE\"/servers/*/pane-mru \"$BASE\"/servers/*/window-mru >/dev/null 2>&1"
+chk "the focus history of the default server is unchanged" \
+  "cmp -s '$T/wmru.before' '$BASE/window-mru' && cmp -s '$T/pmru.before' '$BASE/pane-mru'"
 chk "nothing it wrote shows up in the default directory" \
   "! grep -q 's:other1' '$BASE/need-input'"
 

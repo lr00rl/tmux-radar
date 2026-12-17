@@ -410,6 +410,15 @@ chk "putting the agent title back is not activity either" \
 force_scan
 chk "so the idle pane is not announced as finished again" \
   "! awk -F'\t' -v p='$IDLE' '\$1==p' '$MARKS' | grep -q ."
+# A mark saves at most 200 characters of the title it replaces, so a longer
+# agent title comes back cut short when the mark goes: still no activity.
+LONG="$(printf 'task %.0s' $(seq 1 60))"   # 300 characters
+tmux select-pane -t "$IDLE" -T "$LONG"
+force_scan; force_scan          # working (the new title), then still: one mark
+"$N" clear "$IDLE"
+force_scan; force_scan
+chk "a long agent title put back shortened is not activity" \
+  "! awk -F'\t' -v p='$IDLE' '\$1==p' '$MARKS' | grep -q ."
 tmux kill-window -t "$IDLE" 2>/dev/null || true
 "$N" tick
 
@@ -560,9 +569,12 @@ awk -F'\t' -v OFS='\t' -v p="$SPLIT" '$4==p { $4 = "-" } 1' "$REG" > "$REG.t" &&
 printf 'claude\ts:split1\t%s\t-\t100\t100\tdone\t/tmp\tclaude\n' "$SPID" >> "$REG"
 sleep 600 & LONE_PID=$!
 printf 'claude\ts:lone1\t%s\t-\t100\t100\tdone\t/tmp\tsleep\n' "$LONE_PID" >> "$REG"
+printf 'pi\ts:otherkind1\t%s\t-\t100\t100\tdone\t/tmp\tclaude\n' "$SPID" >> "$REG"
 stir "$SPLIT"; force_scan   # working
 chk "a paneless row whose pid is the agent of a pane gets that pane back" \
   "[ -n '$SPID' ] && awk -F'\t' -v p='$SPLIT' '\$2==\"s:split1\" && \$4==p' '$REG' | grep -q ."
+chk "a paneless row of another kind than the pane agent is not joined" \
+  "awk -F'\t' '\$2==\"s:otherkind1\" && \$4==\"-\"' '$REG' | grep -q ."
 chk "a paneless row whose pid is in no pane stays paneless" \
   "awk -F'\t' '\$2==\"s:lone1\" && \$4==\"-\"' '$REG' | grep -q ."
 force_scan   # still: the pane is its hooks' again

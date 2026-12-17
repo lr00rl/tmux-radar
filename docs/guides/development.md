@@ -37,9 +37,9 @@ scans counted from the mark's own epoch), downgrades contradicted `waiting`
 rows, re-homes rows whose pid provably lives on another tty, joins a
 paneless row back to the pane whose agent its pid is, and synthesizes one mark
 for an off-screen transition into blocked or out of working. Only a change
-between two samples is activity: a pane's first sample is a baseline, and
-while a marked pane shows the mark's title the hash reads the agent title it
-replaced. It
+between two samples is activity: a pane's first sample is a baseline, titles
+are compared on their first 150 bytes, and while a marked pane shows the
+mark's title the scan carries the previous title hash. It
 synthesizes nothing on a pane owned by a hook-claimed session of an agent
 listed in `_native_events`; add an agent there only when its adapter reports
 both approval waits and finished turns.

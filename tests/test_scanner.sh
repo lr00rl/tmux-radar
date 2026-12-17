@@ -9,6 +9,9 @@ SW="$WT/scripts/switcher.sh"
 T="$(mktemp -d /tmp/radar-scan.XXXXXX)"
 export TMUX_TMPDIR="$T"   # the test servers' sockets go with $T at cleanup
 export TMUX_RADAR_STATE_DIR="$T/state"
+# the suite drives every tick itself: a delayed tick radar schedules could
+# re-apply a mark title between a retitle and the scan that should read it
+export TMUX_RADAR_NO_SCHEDULE=1
 MARKS="$TMUX_RADAR_STATE_DIR/need-input"
 REG="$TMUX_RADAR_STATE_DIR/agent-registry"
 LIVE="$TMUX_RADAR_STATE_DIR/ai-live"
@@ -57,6 +60,11 @@ SPANE="$(tmux display-message -p '#{pane_id}')"
 tmux select-window -t 0
 
 force_scan() { printf '1\n' > "$STAMP"; "$N" tick; }
+# Visible activity on a pane that prints nothing more: the agent retitles it.
+# A first sample is only a baseline, so a fixture has to change once, between
+# two scans, before going still can read as a finished turn.
+STIR=0
+stir() { STIR=$((STIR+1)); tmux select-pane -t "$1" -T "agent step $STIR"; }
 
 sleep 1   # let both fake agents start and print
 
@@ -198,6 +206,11 @@ chk "static agent first observation is working (no prior sample)" \
 force_scan   # second scan: static pane stops changing
 chk "static agent turns stalled on the next scan" \
   "awk -F'\t' -v p='$SPANE' '\$1==p && \$3==\"stalled\"' '$LIVE' | grep -q ."
+chk "a pane that never changed after its first sample gets no finished mark" \
+  "! awk -F'\t' -v p='$SPANE' '\$1==p' '$MARKS' | grep -q ."
+stir "$SPANE"
+force_scan   # the change is seen: working
+force_scan   # still again: the observed transition
 chk "looping agent stays working across scans" \
   "awk -F'\t' -v p='$WPANE' '\$1==p && \$3==\"working\"' '$LIVE' | grep -q ."
 
@@ -235,6 +248,7 @@ sleep 1
 force_scan   # first observation: working, adopted as p:<pid>
 OPID="$(awk -F'\t' -v p="$OPANE" '$4==p && $2 ~ /^p:/ { print $3; exit }' "$REG")"
 printf 'claude\ts:owned1\t%s\t%s\t100\t100\tworking\t/tmp\tclaude\n' "$OPID" "$OPANE" >> "$REG"
+stir "$OPANE"; force_scan   # working
 force_scan   # unchanged since: stalled
 chk "the hook-owned pane made the working to stalled transition" \
   "[ -n '$OPID' ] && awk -F'\t' -v p='$OPANE' '\$1==p && \$3==\"stalled\"' '$LIVE' | grep -q ."
@@ -252,6 +266,7 @@ sleep 1
 force_scan
 PO_PID="$(awk -F'\t' -v p="$PO_PANE" '$4==p && $2 ~ /^p:/ { print $3; exit }' "$REG")"
 printf 'pi\ts:pi-owned\t%s\t%s\t100\t100\tworking\t/tmp\tpi\n' "$PO_PID" "$PO_PANE" >> "$REG"
+stir "$PO_PANE"; force_scan
 force_scan
 chk "the hook-owned pi pane made the working to stalled transition" \
   "[ -n '$PO_PID' ] && awk -F'\t' -v p='$PO_PANE' '\$1==p && \$3==\"stalled\"' '$LIVE' | grep -q ."
@@ -268,6 +283,7 @@ sleep 1
 force_scan
 PL_PID="$(awk -F'\t' -v p="$PL_PANE" '$4==p && $2 ~ /^p:/ { print $3; exit }' "$REG")"
 printf 'pi\ts:%s\t%s\t%s\t100\t100\tworking\t/tmp\tpi\n' "$PL_PID" "$PL_PID" "$PL_PANE" >> "$REG"
+stir "$PL_PANE"; force_scan
 force_scan
 chk "an old-bridge pi pane still gets the synthesized mark" \
   "[ -n '$PL_PID' ] && awk -F'\t' -v p='$PL_PANE' '\$1==p && \$5 ~ /finished.*scan/' '$MARKS' | grep -q ."
@@ -288,6 +304,7 @@ sleep 1
 force_scan
 AU_PID="$(awk -F'\t' -v p="$AU_PANE" '$4==p && $2 ~ /^p:/ { print $3; exit }' "$REG")"
 printf 'auggie\ts:au-owned\t%s\t%s\t100\t100\tworking\t/tmp\tauggie\n' "$AU_PID" "$AU_PANE" >> "$REG"
+stir "$AU_PANE"; force_scan
 force_scan
 chk "a hook-owned Auggie pane still gets the synthesized mark" \
   "[ -n '$AU_PID' ] && awk -F'\t' -v p='$AU_PANE' '\$1==p && \$5 ~ /finished.*scan/' '$MARKS' | grep -q ."
@@ -306,7 +323,8 @@ tmux new-window -n team "bash $T/start-teammate.sh"
 TM_PANE="$(tmux display-message -p '#{pane_id}')"
 tmux select-window -t 0
 sleep 1
-force_scan   # first observation: working
+force_scan   # first observation: a baseline
+stir "$TM_PANE"; force_scan   # working
 force_scan   # unchanged since: stalled
 chk "the teammate pane made the working to stalled transition" \
   "awk -F'\t' -v p='$TM_PANE' '\$1==p && \$3==\"stalled\"' '$LIVE' | grep -q ."
@@ -369,6 +387,32 @@ chk "a busy line quoted far above the prompt is not" \
 tmux kill-window -t "$CX_QUOTE" 2>/dev/null || true
 tmux kill-window -t "$CX_HEAD" 2>/dev/null || true
 
+# --- 2.9 the title a mark puts up is not agent activity -------------------------
+# A marked pane wears "<glyph> <label>"; clearing the mark puts the agent title
+# back. Read as activity, those two retitles turned every look at an idle
+# hookless pane into a fresh "finished" a couple of scans later.
+tmux new-window -n idle "bash $T/start-static.sh"
+IDLE="$(tmux display-message -p '#{pane_id}')"
+tmux select-window -t 0
+sleep 1
+force_scan                     # baseline
+stir "$IDLE"; force_scan       # working
+force_scan                     # still: the one finished mark goes up
+chk "an idle hookless pane gets one finished mark" \
+  "[ \"\$(awk -F'\t' -v p='$IDLE' '\$1==p && \$5 ~ /finished.*scan/' '$MARKS' | wc -l | tr -d ' ')\" = 1 ]"
+force_scan
+chk "the title a mark puts up is not activity" \
+  "awk -F'\t' -v p='$IDLE' '\$1==p && \$3==\"stalled\"' '$LIVE' | grep -q ."
+"$N" clear "$IDLE"             # the user looks: the agent title comes back
+force_scan
+chk "putting the agent title back is not activity either" \
+  "awk -F'\t' -v p='$IDLE' '\$1==p && \$3==\"stalled\"' '$LIVE' | grep -q ."
+force_scan
+chk "so the idle pane is not announced as finished again" \
+  "! awk -F'\t' -v p='$IDLE' '\$1==p' '$MARKS' | grep -q ."
+tmux kill-window -t "$IDLE" 2>/dev/null || true
+"$N" tick
+
 # --- 3. blocked title beats change detection ---------------------------------
 tmux select-pane -t "$SPANE" -T '[ . ] Action Required | proj'
 force_scan
@@ -408,6 +452,7 @@ chk "Cursor's 'Waiting for confirmation' title is a blocked pane" \
 # fresh streak: prior scans already proved this pane works; healing needs two
 # consecutive working verdicts counted from the mark's own lifetime
 rm -f "$LIVE_SAMPLES"
+force_scan   # baseline: a lost sample proves nothing, so it heals nothing
 env -u CLAUDE_JOB_DIR "$N" mark "$WPANE" claude "Claude needs your permission" s:heal1
 force_scan   # first post-mark working scan: mark must survive
 chk "ACTION mark survives the first post-mark working scan" \
@@ -500,6 +545,31 @@ chk "its wrong-pane mark is dropped in the same scan" \
   "! grep -q 's:misplaced' '$MARKS'"
 tmux kill-window -t "$PLAIN_PANE" 2>/dev/null || true
 tmux -L "$FSOCK" kill-server 2>/dev/null || true
+
+# --- 6.6 a paneless row whose pid is the agent of a pane here is rejoined -------
+# A scan another tmux server ran over this state stripped the pane from every
+# row. An idle session sends nothing that would put it back, so the pane sat on
+# the screen-change floor and its idle agent was announced as finished.
+tmux new-window -n split "bash $T/start-static.sh"
+SPLIT="$(tmux display-message -p '#{pane_id}')"
+tmux select-window -t 0
+sleep 1
+force_scan   # baseline; adopted as p:<pid>
+SPID="$(awk -F'\t' -v p="$SPLIT" '$4==p && $2 ~ /^p:/ { print $3; exit }' "$REG")"
+awk -F'\t' -v OFS='\t' -v p="$SPLIT" '$4==p { $4 = "-" } 1' "$REG" > "$REG.t" && mv "$REG.t" "$REG"
+printf 'claude\ts:split1\t%s\t-\t100\t100\tdone\t/tmp\tclaude\n' "$SPID" >> "$REG"
+sleep 600 & LONE_PID=$!
+printf 'claude\ts:lone1\t%s\t-\t100\t100\tdone\t/tmp\tsleep\n' "$LONE_PID" >> "$REG"
+stir "$SPLIT"; force_scan   # working
+chk "a paneless row whose pid is the agent of a pane gets that pane back" \
+  "[ -n '$SPID' ] && awk -F'\t' -v p='$SPLIT' '\$2==\"s:split1\" && \$4==p' '$REG' | grep -q ."
+chk "a paneless row whose pid is in no pane stays paneless" \
+  "awk -F'\t' '\$2==\"s:lone1\" && \$4==\"-\"' '$REG' | grep -q ."
+force_scan   # still: the pane is its hooks' again
+chk "the rejoined pane is left to its hooks when it goes still" \
+  "! awk -F'\t' -v p='$SPLIT' '\$1==p' '$MARKS' | grep -q ."
+kill "$LONE_PID" 2>/dev/null
+tmux kill-window -t "$SPLIT" 2>/dev/null || true
 
 # --- 7. picker surfaces ---------------------------------------------------------
 AGENTS="$("$SW" list agents)"

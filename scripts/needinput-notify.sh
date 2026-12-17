@@ -43,7 +43,8 @@
 # fires, so the ACTION mark outlives the wait). Every @radar-scan-interval
 # seconds the scanner classifies each pane hosting a watched agent process
 # (same ps argv0 rules as _agent_panes) as `working` (pane title or screen
-# changed since the previous sample; for Codex, its busy line on screen),
+# changed since the previous sample; for Codex, its busy line on screen; a
+# pane seen for the first time shows as working but counts as no change),
 # `stalled` (no visible change while the process stays alive), or `blocked`
 # (the agent's own title says action is required, e.g. Codex's animated
 # "Action Required" marker). Output:
@@ -53,7 +54,10 @@
 # been seen working in two scans SINCE the mark was written (a freshly
 # rendered permission prompt explains one screen change, never two in a row);
 # a registry `waiting` the screen contradicts is downgraded; rows whose pane
-# lives on a foreign tmux server keep liveness but are re-homed to paneless.
+# lives on a foreign tmux server keep liveness but are re-homed to paneless,
+# and a paneless row whose pid is the agent of a pane here is rejoined with it.
+# The title a mark gives its pane is not agent activity: while it shows, the
+# activity hash reads the title the mark replaced.
 # The scanner never invents events, but an OBSERVED transition is one: for a
 # pane with no unread mark whose window is off-screen, a flip into `blocked`,
 # or from `working` into `stalled`, synthesizes exactly one mark (keyed by the
@@ -1307,6 +1311,9 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
     mode == 6 && NF >= 3 { oldstate[$1] = $3; next }
     mode == 4 && NF >= 5 {
       markseen[$1] = 1
+      # a marked pane is titled with the glyph and label of its mark, and
+      # field 6 keeps the agent title that replaced, put back when the mark goes
+      mlabel[$1] = clean($5); msaved[$1] = (NF >= 6 ? clean($6) : "")
       # only agent-sourced marks are eligible for activity-based healing; a
       # mark written through the public API by a user script is their contract
       if (($3 in want) || $3 == "ai") {
@@ -1324,6 +1331,8 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
         }
         if (!($4 in livepane)) print "REHOME\t" $2 "\t-"
         else if (($3 + 0) > 0) { nr++; regkey[nr] = $2; regpane[nr] = $4; regpid[nr] = $3 + 0 }
+      } else if (($3 + 0) > 0) {
+        nl++; lkey[nl] = $2; lpid[nl] = $3 + 0; lkind[nl] = $1; lepoch[nl] = $6 + 0
       }
       if (($3 + 0) > 0) regpid_seen[$3] = 1
       if ($7 == "waiting" && $4 != "-") waitkey[$4] = $2
@@ -1339,6 +1348,24 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
         score = (atty[pid] != "" && (atty[pid] in bytty) && bytty[atty[pid]] == pane ? 2 : 0) + (tolower(aproc[pid]) == akind[pid] ? 1 : 0)
         if (!(pane in bestscore) || score > bestscore[pane]) {
           bestscore[pane] = score; bestpid[pane] = pid
+        }
+      }
+      # A paneless row whose pid is the very agent this scan found in a pane
+      # belongs to that pane. Pane and row get split when another tmux server
+      # scans this state (before state was kept per server), and an idle
+      # session sends no event that would rejoin them; until then the pane
+      # sits on the screen-change floor and its idle agent reads as finished.
+      # Only the pane agent itself proves it: a process that merely shares the
+      # pane tty, or an ancestry match, does not.
+      for (pane in bestpid) agentpane[bestpid[pane]] = pane
+      for (i = 1; i <= nl; i++) {
+        if (!(lpid[i] in agentpane)) continue
+        po = agentpane[lpid[i]]
+        print "REHOME\t" lkey[i] "\t" po
+        anyclaim[po] = 1
+        if (lkey[i] !~ /^p:/) {
+          hookown[po] = 1
+          if (!(po in ownepoch) || lepoch[i] >= ownepoch[po]) { ownepoch[po] = lepoch[i]; ownkey[po] = lkey[i]; ownkind[po] = lkind[i] }
         }
       }
       # tty/ancestry coherence, two tiers:
@@ -1367,6 +1394,11 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
         claimed = (pane in hookown) ? 2 : (((pane in anyclaim) || (pid in regpid_seen)) ? 1 : 0)
         # empty fields collapse under IFS=tab reads; "-" marks "no value"
         t = ptitle[pane]; if (t == "") t = "-"
+        # The activity hash reads the agent title. While the pane shows the
+        # title of its mark, that is the title the mark replaced, so setting
+        # or clearing a mark never looks like the agent doing something.
+        ht = t
+        if ((pane in mlabel) && ptitle[pane] == mlabel[pane] && msaved[pane] != "") ht = msaved[pane]
         prev = (pane in oldstate ? oldstate[pane] : "-")
         mk = (pane in markkey) ? markkey[pane] : "-"
         me = (pane in markepoch) ? markepoch[pane] : 0
@@ -1374,14 +1406,14 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
               (pane in pth ? pth[pane] : "-") "\t" (pane in psh ? psh[pane] : "-") "\t" (pane in pstreak ? pstreak[pane] : 0) "\t" \
               (pane in phstreak ? phstreak[pane] : 0) "\t" (pane in phepoch ? phepoch[pane] : 0) "\t" \
               claimed "\t" prev "\t" ponscreen[pane] "\t" ((pane in markseen) ? 1 : 0) "\t" mk "\t" me "\t" \
-              ((pane in ownkey) ? ownkey[pane] : "-") "\t" ((pane in ownkind) ? ownkind[pane] : "-") "\t" (ateam[pid] + 0) "\t" (pane in phkey ? phkey[pane] : "-")
+              ((pane in ownkey) ? ownkey[pane] : "-") "\t" ((pane in ownkind) ? ownkind[pane] : "-") "\t" (ateam[pid] + 0) "\t" (pane in phkey ? phkey[pane] : "-") "\t" ht
       }
       for (p in waitkey)   print "DOWN\t" p "\t" waitkey[p]
     }')"
 
-  local pane kind apid aproc path title pth psh pstreak phstreak phepoch claimed prev onscreen hasmark mkey mepoch okey okind team phkey
+  local pane kind apid aproc path title pth psh pstreak phstreak phepoch claimed prev onscreen hasmark mkey mepoch okey okind team phkey htitle
   local live_rows="" sample_rows="" adopt_rows="" heal_keys="" down_keys="" rehome_spec="" rehome_drop="" working2="" synth_rows=""
-  local th sh screen state streak hstreak tag key kn skey synth s_pane s_kind s_label s_key
+  local th sh screen state observed streak hstreak tag key kn skey synth s_pane s_kind s_label s_key
   while IFS=$'\t' read -r tag pane rest; do
     case "$tag" in
       REHOME) rehome_spec="${rehome_spec}${pane}=${rest:-}"$'\001'; continue ;;  # pane=key, rest=new pane
@@ -1389,15 +1421,17 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
       A) ;;
       *) continue ;;                                                    # DOWN resolved below
     esac
-    IFS=$'\t' read -r kind apid aproc path title pth psh pstreak phstreak phepoch claimed prev onscreen hasmark mkey mepoch okey okind team phkey <<< "$rest"
+    IFS=$'\t' read -r kind apid aproc path title pth psh pstreak phstreak phepoch claimed prev onscreen hasmark mkey mepoch okey okind team phkey htitle <<< "$rest"
     [ "$title" = "-" ] && title=""
     [ "$pth" = "-" ] && pth=""
     [ "$psh" = "-" ] && psh=""
-    th="$(printf '%s' "$title" | cksum)"; th="${th%% *}"
+    [ "$htitle" = "-" ] && htitle=""
+    th="$(printf '%s' "$htitle" | cksum)"; th="${th%% *}"
     # One capture per agent pane per scan: cheap at scan cadence, and the
     # working/stalled verdict stays exact even across title-only changes.
     screen="$(tmux capture-pane -p -t "$pane" 2>/dev/null || true)"
     sh="$(printf '%s' "$screen" | cksum)"; sh="${sh%% *}"
+    observed=1
     case "$title" in
       # Codex animates an attention marker into its native title while blocked
       # on approval; change detection alone would read it as working. Cursor
@@ -1421,7 +1455,13 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
           else
             state=stalled
           fi
-        elif { [ -n "$pth" ] && [ "$th" != "$pth" ]; } || { [ -n "$psh" ] && [ "$sh" != "$psh" ]; } || [ -z "$psh" ]; then
+        elif [ -z "$psh" ]; then
+          # The first sample of a pane (new pane, lost samples) is a baseline.
+          # It shows as working, but no change has been seen, so it starts no
+          # streak: no healing, no downgrade, and no "finished" on the next
+          # scan for an agent that never did anything.
+          state=working; observed=0
+        elif { [ -n "$pth" ] && [ "$th" != "$pth" ]; } || [ "$sh" != "$psh" ]; then
           state=working
         else
           state=stalled
@@ -1429,7 +1469,7 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
         ;;
     esac
     streak=0
-    [ "$state" = working ] && streak=$((pstreak + 1))
+    [ "$state" = working ] && [ "$observed" = 1 ] && streak=$((pstreak + 1))
     [ "$streak" -ge 2 ] && working2="${working2}${pane} "
     # Post-mark healing: an agent mark is dropped once the pane has been seen
     # working in two scans SINCE the mark was written. A freshly rendered
@@ -1440,7 +1480,7 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
     hstreak=0
     if [ "$mkey" != "-" ]; then
       [ "$mepoch" = "$phepoch" ] && [ "$mkey" = "$phkey" ] && hstreak="$phstreak"
-      [ "$state" = working ] && hstreak=$((hstreak + 1))
+      [ "$state" = working ] && [ "$observed" = 1 ] && hstreak=$((hstreak + 1))
       if [ "$hstreak" -ge 2 ]; then
         heal_keys="${heal_keys}${mkey}"$'\001'
         hasmark=0
@@ -1468,7 +1508,7 @@ _scan_live() {  # _scan_live [ps-snapshot] — TTL-guarded; called from cmd_tick
       kn="$(_agent_display_name "$kind")"
       if [ "$state" = blocked ] && [ "$prev" != blocked ]; then
         synth_rows="${synth_rows}${pane}"$'\t'"${kind}"$'\t'"${kn} needs approval (scan)"$'\t'"${skey}"$'\n'
-      elif [ "$state" = stalled ] && [ "$prev" = working ] && [ "$team" != 1 ]; then
+      elif [ "$state" = stalled ] && [ "$prev" = working ] && [ "$pstreak" -ge 1 ] && [ "$team" != 1 ]; then
         synth_rows="${synth_rows}${pane}"$'\t'"${kind}"$'\t'"${kn} finished — your turn (scan)"$'\t'"${skey}"$'\n'
       fi
     fi

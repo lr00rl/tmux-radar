@@ -585,6 +585,14 @@ aimed at a foreign tmux server (Claude teammate swarms run under
    ticks, and change detection read each of those as a turn that then
    "finished". Results publish to `ai-live` (pane, kind, state,
    title, epoch), atomically, under a claim-stamp that caps scan frequency.
+   A pane's first sample (a new pane, or samples lost) shows as `working` but
+   is a baseline: it starts no streak, heals nothing, and cannot be the
+   `working` half of a transition. The title radar gives a marked pane, and
+   the agent title it puts back when the mark goes, are not activity either:
+   while the mark title shows, the activity hash reads the title it replaced.
+   Without both rules every look at an idle hookless pane re-armed a
+   "finished" two scans later, and a lost baseline announced every hookless
+   agent at once.
 2. A pane with no hook-claimed registry row is adopted as a `p:<pid>` row with
    the scanned state, so every surface reads one model. A later native event
    with a session key supersedes the adopted row exactly as Codex's `p:`→`s:`
@@ -597,7 +605,10 @@ aimed at a foreign tmux server (Claude teammate swarms run under
 4. A registry row whose pane is not live on this server keeps its liveness
    (pid + argv identity) but is re-homed to paneless `-`, so no surface ever
    targets a pane this server cannot switch to. The same validation applies
-   to `$TMUX_PANE` arriving from a foreign server at hook time.
+   to `$TMUX_PANE` arriving from a foreign server at hook time. A paneless
+   row whose pid is the very agent the scan found in a pane here is joined
+   back to that pane, and that pane counts as owned by the row's session in
+   the same scan; a process that merely shares the pane tty does not qualify.
 5. The scanner does not fabricate events, but an observed transition is one:
    an off-screen pane with no unread mark that flips into `blocked`, or from
    `working` into `stalled`, gets exactly one synthesized mark keyed by its
@@ -775,6 +786,10 @@ Required end-to-end checks:
     under it, and an explicit `TMUX_RADAR_STATE_DIR` wins. A tick, a mark, or
     a focus record on another server leaves the default server's marks and
     registry, panes included, byte for byte unchanged.
+29. A pane's first sample starts no streak and synthesizes nothing; a mark set
+    and cleared on an idle hookless pane reads as no activity, so the pane is
+    not announced again; a paneless row whose pid is a pane's agent gets that
+    pane back, and its pane is then left to its hooks.
 
 ## Open questions
 

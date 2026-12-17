@@ -57,7 +57,11 @@ long-running agents.
   exactly one board event for off-screen panes — hookless sessions still
   reach you. A pane whose session already reports through hooks is left to
   them, so a resize or a banner on an idle agent never reads as a finished
-  turn.
+  turn. Only a change seen between two scans counts: a pane's first sample,
+  and the title radar itself gives a marked pane or puts back when the mark
+  goes, are not activity, so looking at an idle agent never announces it as
+  finished again. A paneless registry row whose process is the agent of a
+  pane here is joined back to that pane.
 - **Events read for what they say.** A Claude hook carries more than a
   message. A permission prompt and a question become ACTION; the reminder
   Claude sends after a minute of idling changes nothing; a turn that stops

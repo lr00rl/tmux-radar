@@ -19,7 +19,8 @@ SELF="$SCRIPT_DIR/switcher.sh"
 # shellcheck source=radar-level.sh
 . "$SCRIPT_DIR/radar-level.sh"
 
-STATE_DIR="${TMUX_RADAR_STATE_DIR:-${TMUX_SWITCHER_STATE_DIR:-$HOME/.local/state/tmux}}"
+# shellcheck source=radar-state.sh
+. "$SCRIPT_DIR/radar-state.sh"
 WINDOW_MRU_FILE="${TMUX_RADAR_MRU_FILE:-${TMUX_SWITCHER_MRU_FILE:-$STATE_DIR/window-mru}}"
 PANE_MRU_FILE="${TMUX_RADAR_PANE_MRU_FILE:-$STATE_DIR/pane-mru}"
 NEEDINPUT_FILE="${TMUX_RADAR_NEEDINPUT_FILE:-${TMUX_SWITCHER_NEEDINPUT_FILE:-$STATE_DIR/need-input}}"

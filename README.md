@@ -506,7 +506,12 @@ two live scans.
   embedded in a `-F` format — some tmux builds (Linux distros) vis-escape
   control characters in command output, which would render a raw ESC as a
   literal `\033[1;32m`.
-- State lives in `~/.local/state/tmux/`:
+- State lives in `~/.local/state/tmux/` for the tmux server on the default
+  socket, and in `~/.local/state/tmux/servers/<socket path>/` for any other
+  server (`tmux -L name`, `-S path`): pane ids only mean something on the
+  server that issued them, so a throwaway server that loads the same
+  `tmux.conf` never reads or rewrites yours. `TMUX_RADAR_STATE_DIR`, when set,
+  is used as given. Files:
   - `window-mru` — window ids, most recent last (drives Recent ordering).
   - `pane-mru` — pane ids, most recent last (drives the cross-session
     `prefix + Tab` toggle).

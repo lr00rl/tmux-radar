@@ -63,7 +63,9 @@ CHUNK=12000
 # 9 ms at 60. Past 30 even the numbers and padding fill a wide screen, so
 # radar leaves those sessions' names whole, as the theme draws them.
 MAXWIN=30
-STATE_DIR="${TMUX_RADAR_STATE_DIR:-${TMUX_SWITCHER_STATE_DIR:-$HOME/.local/state/tmux}}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=radar-state.sh
+. "$SCRIPT_DIR/radar-state.sh"
 LOCK="$STATE_DIR/.winfit.lock"
 AGAIN="$STATE_DIR/.winfit.again"
 

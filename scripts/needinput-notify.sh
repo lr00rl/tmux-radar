@@ -64,13 +64,19 @@
 # agent team going quiet: the member reports to its lead, and the lead's turn
 # reports to you. Disable with `set -g @radar-scan off`.
 #
+# State is per tmux server (radar-state.sh): the default socket uses the base
+# directory, any other socket its own directory under servers/.
+#
 # Safe to call outside tmux (no-op unless a server is reachable).
 set -euo pipefail
 
 # Hooks may run with a minimal PATH.
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
-STATE_DIR="${TMUX_RADAR_STATE_DIR:-${TMUX_SWITCHER_STATE_DIR:-$HOME/.local/state/tmux}}"
+# The state rule is sourced without a subshell: the tool-result fast path
+# below runs after every tool call and must stay cheap.
+# shellcheck source=radar-state.sh
+case "${BASH_SOURCE[0]}" in */*) . "${BASH_SOURCE[0]%/*}/radar-state.sh" ;; *) . ./radar-state.sh ;; esac
 STATE_FILE="${TMUX_RADAR_NEEDINPUT_FILE:-${TMUX_SWITCHER_NEEDINPUT_FILE:-$STATE_DIR/need-input}}"
 
 # A tool-result hook runs after every tool call of every session, so it leaves

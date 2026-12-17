@@ -13,7 +13,9 @@ if [ "$(tmux show-option -gqv @radar-restoring 2>/dev/null || true)" = 1 ]; then
   exit 0
 fi
 
-STATE_DIR="${TMUX_RADAR_STATE_DIR:-${TMUX_SWITCHER_STATE_DIR:-$HOME/.local/state/tmux}}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=radar-state.sh
+. "$SCRIPT_DIR/radar-state.sh"
 MRU_FILE="${TMUX_RADAR_MRU_FILE:-${TMUX_SWITCHER_MRU_FILE:-$STATE_DIR/window-mru}}"
 PANE_MRU_FILE="${TMUX_RADAR_PANE_MRU_FILE:-$STATE_DIR/pane-mru}"
 target="${1:-}"

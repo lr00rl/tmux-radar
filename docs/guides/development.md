@@ -17,7 +17,10 @@ tmux-radar has four cooperating parts:
 | severity | `scripts/radar-level.sh` | The one definition of a mark's level (`done`, `action`, `notice`), sourced by the notifier, the chip renderer and the picker. Change level rules here and nowhere else. |
 | agent bridges | `scripts/install-hooks.sh`, `scripts/codex-notify-wrap.sh`, `scripts/opencode-tmux-notify.js`, `scripts/pi-tmux-notify.ts`, `examples/hooks/custom-agent-adapter.sh` | Normalize vendor lifecycle events into the notifier's `agent-event` API and keep vendor config edits owned and reversible. |
 
-State lives in `~/.local/state/tmux/`: `need-input` (unread marks),
+State lives in `~/.local/state/tmux/` for the default socket and in
+`servers/<socket path>/` under it for any other tmux server; every script
+takes the directory from `scripts/radar-state.sh`, so never derive it
+anywhere else. The files: `need-input` (unread marks),
 `agent-registry` (live sessions), `ai-live` (scanner verdicts),
 `opencode-events` (watermarks), `window-mru` / `pane-mru`, and the `ai.log`
 audit log. All writers use mktemp+mv atomic renames under one OS lock
@@ -75,6 +78,7 @@ These commands are the repository test entry points:
 bash tests/test_switcher.sh      # picker: views, rows, real-fzf key transforms
 bash tests/test_scanner.sh       # scanner: classify/adopt/heal/re-home/synthesize
 bash tests/test_registry.sh      # marks, registry, GC, chips, hooks
+bash tests/test_state_scope.sh   # state per tmux server: another server never touches yours
 bash tests/test_claude_adapter.sh  # Claude payload and environment handling, severity
 bash tests/test_dialects.sh      # Grok, Cursor, Droid, Gemini, Auggie payloads through one adapter
 bash tests/test_nested.sh        # process-tree matcher: who fired an event, nested runs

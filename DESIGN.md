@@ -770,6 +770,11 @@ Required end-to-end checks:
     command holds up no hook and shows nothing on the client.
 27. Bash syntax, ShellCheck, all repository shell suites, and
     `git diff --check` pass before delivery.
+28. State belongs to one tmux server: the default socket keeps
+    `~/.local/state/tmux/`, any other socket gets `servers/<socket path>/`
+    under it, and an explicit `TMUX_RADAR_STATE_DIR` wins. A tick, a mark, or
+    a focus record on another server leaves the default server's marks and
+    registry, panes included, byte for byte unchanged.
 
 ## Open questions
 
